@@ -1,6 +1,6 @@
 # 多模态音乐个性化推荐系统
 
-[![Version](https://img.shields.io/badge/version-0.1.0-0f766e)](https://github.com/1ifesea/music-rec/releases)
+[![Version](https://img.shields.io/badge/version-0.2.0-0f766e)](https://github.com/1ifesea/music-rec/releases)
 [![Python](https://img.shields.io/badge/Python-3.11-3776ab)](https://www.python.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115-009688)](https://fastapi.tiangolo.com/)
 [![PyTorch](https://img.shields.io/badge/PyTorch-2.5.1%20CPU-ee4c2c)](https://pytorch.org/)
