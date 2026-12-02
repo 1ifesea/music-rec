@@ -56,6 +56,13 @@ class Settings:
     EMB_DIM: int = 32        # 用户/歌曲隐向量维度
     TOP_N_DEFAULT: int = 10  # 默认推荐数量
     CANDIDATE_LIMIT: int = 200  # 参与排序的候选上限，用于控时
+    # 收藏权重：收藏在用户画像里相当于几次播放。1.0 表示与播放完全等价（旧行为）。
+    # 调这个值会同时影响训练、评估与线上服务，改完必须重跑 scripts/train.py。
+    # 2.0 是实测拐点：NDCG@10 从 0.1504 升到 0.1542，命中率不变；再往上（3.0/5.0）两者都下降。
+    FAV_WEIGHT: float = float(os.getenv("FAV_WEIGHT", "2.0"))
+    # 是否把风格标签作为额外输入喂给门控网络。
+    # 设成 0 可退回纯三模态门控，用于对照实验（服务端与训练端必须一致）。
+    GENRE_GATE: bool = os.getenv("GENRE_GATE", "1") not in ("0", "false", "False")
 
     @classmethod
     def ensure_dirs(cls) -> None:

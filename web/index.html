@@ -61,15 +61,22 @@
           <table>
             <thead><tr><th>指标</th><th>自适应</th><th>固定等权</th></tr></thead>
             <tbody>
-              <tr><td>HR@10</td><td><b>{{ metrics.adaptive['HR@10'] }}</b></td><td>{{ metrics.fixed['HR@10'] }}</td></tr>
-              <tr><td>NDCG@10</td><td><b>{{ metrics.adaptive['NDCG@10'] }}</b></td><td>{{ metrics.fixed['NDCG@10'] }}</td></tr>
-              <tr><td>平均权重</td>
+              <tr><td>推荐命中率（前 10 首）</td><td><b>{{ metrics.adaptive['HR@10'] }}</b></td><td>{{ metrics.fixed['HR@10'] }}</td></tr>
+              <tr><td>排序质量（前 10 首）</td><td><b>{{ metrics.adaptive['NDCG@10'] }}</b></td><td>{{ metrics.fixed['NDCG@10'] }}</td></tr>
+              <tr><td>三模态平均权重<br><span class="song-meta">音频 / 文本 / 行为</span></td>
                 <td>{{ wtext(metrics.adaptive.mean_weights) }}</td>
                 <td>{{ wtext(metrics.fixed.mean_weights) }}</td></tr>
             </tbody>
           </table>
+          <div class="song-meta" style="margin-top:10px;line-height:1.7">
+            <b>推荐命中率</b>：把用户下一首会听的歌排进前 10 的用户占比，越高越好。<br>
+            <b>排序质量</b>：命中的歌排得越靠前得分越高，满分 1.0，越高越好。
+          </div>
           <div class="song-meta" style="margin-top:10px">
-            训练用户 {{ metrics.n_users }} 人 · 歌曲 {{ metrics.n_items }} 首 · 训练轮次 {{ metrics.epochs }}
+            参与训练的用户 {{ metrics.n_users }} 人 · 曲库歌曲 {{ metrics.n_items }} 首 · 训练轮次 {{ metrics.epochs }}
+            <template v-if="metrics.favorite_weight > 1">
+              · 收藏歌曲权重 ×{{ metrics.favorite_weight }}
+            </template>
           </div>
           <div class="notice" style="margin-top:10px">
             交互数据由「风格偏好画像」模拟生成，用于课程演示，非真实用户行为。

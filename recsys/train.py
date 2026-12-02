@@ -25,15 +25,22 @@ from .model import MMGate
 TOPK = 10
 ACTIVITY_CAP = 50.0   # 活跃度归一化上限：50 次以上交互视为"高活跃"
 KL_WEIGHT = 0.05      # 门控权重向均匀分布收缩的正则强度
+# 收藏权重：一次「收藏」表达的是明确的喜欢，比一次「播放」信号强得多。
+# 用户隐向量按此权重加权平均，等于把收藏过的歌曲在画像里放大 FAV_WEIGHT 倍。
+# 训练、评估、线上服务三处必须用同一个值，否则会造成训练/服务不一致。
+# 取值来自 app/config.py（可用 .env 里的 FAV_WEIGHT 覆盖），默认 3.0。
+FAV_WEIGHT = settings.FAV_WEIGHT
 
 
 # ------------------------------------------------------------------ 数据准备
-def load_interactions() -> tuple[dict[int, list[int]], dict[int, int]]:
-    """返回 {user_id: [music_id,...按时间排序且去重]} 与 {music_id: 播放次数}。
+def load_interactions() -> tuple[dict[int, list[int]], dict[int, int], dict[int, set[int]]]:
+    """返回 {user_id: [music_id,...按时间排序且去重]}、{music_id: 播放次数}、{user_id: 收藏集合}。
 
     播放与收藏会合并成一条时间线，并对同一首歌做"去重保留最后一次"的处理。
     这一步很关键：如果不去重，最后一条（待预测目标）可能在更早的历史里已经出现过，
     评估时会被当作用户听过的歌屏蔽掉，指标会变成恒为零。
+
+    收藏集合单独返回，供 profile_weights 放大收藏歌曲在用户画像中的分量。
     """
     plays = db.query_all("SELECT user_id, music_id, play_time FROM user_play_history")
     favs = db.query_all("SELECT user_id, music_id, collect_time FROM user_favorite")
@@ -49,8 +56,21 @@ def load_interactions() -> tuple[dict[int, list[int]], dict[int, int]]:
             seq.remove(mid)          # 去重，保留最后一次出现的位置
         seq.append(mid)
 
+    fav_map: dict[int, set[int]] = defaultdict(set)
+    for r in favs:
+        fav_map[r["user_id"]].add(r["music_id"])
+
     counts = db.query_all("SELECT music_id, COUNT(*) AS c FROM user_play_history GROUP BY music_id")
-    return dict(history), {r["music_id"]: r["c"] for r in counts}
+    return dict(history), {r["music_id"]: r["c"] for r in counts}, dict(fav_map)
+
+
+def profile_weights(seq: list[int], favorites: set[int], fav_weight: float = FAV_WEIGHT) -> list[float]:
+    """给历史里的每首歌一个权重：收藏过的放大 fav_weight 倍，其余为 1。
+
+    收藏是显式的正向表态，播放可能只是路过；不加权的话，一首被收藏的歌
+    会被几十条随手播放稀释掉，画像就体现不出用户真正的偏好。
+    """
+    return [float(fav_weight) if m in favorites else 1.0 for m in seq]
 
 
 def activity_of(count: int) -> float:
@@ -66,13 +86,22 @@ def train(epochs: int = 30, batch_size: int = 256, lr: float = 1e-3, seed: int =
     np.random.seed(seed)
     torch.manual_seed(seed)
 
-    audio, text, music_ids = load_features(settings.FEATURE_DIR / "features.npz")
+    audio, text, music_ids, genre_idx, genre_names = load_features(settings.FEATURE_DIR / "features.npz")
     audio_t = torch.tensor(audio, dtype=torch.float32)
     text_t = torch.tensor(text, dtype=torch.float32)
+    # GENRE_GATE 关掉时把所有风格下标压成 0、词表压成 1 类：
+    # 门控仍会收到一个可学习的常数向量，等价于多了一个偏置项，不会报错也不会漏维度。
+    if settings.GENRE_GATE:
+        n_genres = len(genre_names)
+        genre_vec = genre_idx
+    else:
+        n_genres = 1
+        genre_vec = np.zeros_like(genre_idx)
+    genre_t = torch.tensor(genre_vec, dtype=torch.long)
     m2i = {mid: i for i, mid in enumerate(music_ids)}
     n_items = len(music_ids)
 
-    history, play_counts = load_interactions()
+    history, play_counts, fav_map = load_interactions()
     # 只保留在特征表里能找到的歌曲
     hist_idx: dict[int, list[int]] = {}
     for uid, mids in history.items():
@@ -80,7 +109,13 @@ def train(epochs: int = 30, batch_size: int = 256, lr: float = 1e-3, seed: int =
         if len(idxs) >= 2:               # 至少 1 条历史 + 1 条待预测目标
             hist_idx[uid] = idxs
 
-    model = MMGate(n_items=n_items, audio_dim=audio.shape[1], text_dim=text.shape[1])
+    # 收藏集合也要映射到特征表下标，供 profile_weights 使用
+    fav_idx: dict[int, set[int]] = {
+        uid: {m2i[m] for m in mids if m in m2i} for uid, mids in fav_map.items()
+    }
+
+    model = MMGate(n_items=n_items, audio_dim=audio.shape[1], text_dim=text.shape[1],
+                   n_genres=n_genres)
     opt = torch.optim.Adam(model.parameters(), lr=lr, weight_decay=1e-5)
 
     users = list(hist_idx.keys())
@@ -102,7 +137,8 @@ def train(epochs: int = 30, batch_size: int = 256, lr: float = 1e-3, seed: int =
                 seq = hist_idx[uid]
                 pos = seq[-1]                       # 留一：最后一条做正样本
                 hist = seq[:-1]
-                u_vecs.append(model.user_vector(hist))
+                # 收藏过的歌在用户画像里放大，让「明确的喜欢」主导用户向量
+                u_vecs.append(model.user_vector(hist, profile_weights(hist, fav_idx.get(uid, set()))))
                 acts.append(activity_of(len(seq)))
                 neg = random.randint(0, n_items - 1)
                 while neg in hist or neg == pos:
@@ -115,8 +151,8 @@ def train(epochs: int = 30, batch_size: int = 256, lr: float = 1e-3, seed: int =
             pos = torch.tensor(pos_idx, dtype=torch.long)
             neg = torch.tensor(neg_idx, dtype=torch.long)
 
-            s_pos, w_pos = model(u, act, audio_t[pos], text_t[pos], pos)
-            s_neg, _ = model(u, act, audio_t[neg], text_t[neg], neg)
+            s_pos, w_pos = model(u, act, audio_t[pos], text_t[pos], pos, genre=genre_t[pos])
+            s_neg, _ = model(u, act, audio_t[neg], text_t[neg], neg, genre=genre_t[neg])
             loss = -F.logsigmoid(s_pos - s_neg).mean()
             # 向「均匀权重」收缩的正则：数据量小的时候，让门控只在有证据时才偏离等权
             loss = loss + KL_WEIGHT * ((w_pos * torch.log(w_pos * 3.0 + 1e-9)).sum(dim=1)).mean()
@@ -132,7 +168,7 @@ def train(epochs: int = 30, batch_size: int = 256, lr: float = 1e-3, seed: int =
             print(f"[train] epoch {epoch:02d}/{epochs}  loss={total_loss / max(1, steps):.4f}")
 
         if epoch % es_every == 0 or epoch == epochs:
-            val = evaluate(model, hist_idx, audio_t, text_t, n_items)
+            val = evaluate(model, hist_idx, fav_idx, audio_t, text_t, genre_t, n_items)
             score = val["adaptive"]["NDCG@10"]
             if verbose:
                 print(f"[train]   验证 epoch {epoch:02d}  HR@10={val['adaptive']['HR@10']}  "
@@ -144,11 +180,14 @@ def train(epochs: int = 30, batch_size: int = 256, lr: float = 1e-3, seed: int =
     if best_state is not None:
         model.load_state_dict(best_state)
 
-    metrics = evaluate(model, hist_idx, audio_t, text_t, n_items)
+    metrics = evaluate(model, hist_idx, fav_idx, audio_t, text_t, genre_t, n_items)
     metrics["n_users"] = len(hist_idx)
     metrics["n_items"] = n_items
     metrics["epochs"] = epochs
     metrics["best_epoch"] = best_epoch
+    metrics["favorite_weight"] = FAV_WEIGHT
+    metrics["n_favorite_users"] = sum(1 for uid in hist_idx if fav_idx.get(uid))
+    metrics["n_genres"] = n_genres
 
     # 落盘：模型权重 + 歌曲下标映射，线上服务直接加载
     model.save(settings.MODEL_DIR / "mmgate.pt")
@@ -158,10 +197,13 @@ def train(epochs: int = 30, batch_size: int = 256, lr: float = 1e-3, seed: int =
     snapshots = []
     for uid in list(hist_idx.keys())[:5]:
         with torch.no_grad():
-            u = model.user_vector(hist_idx[uid][:-1]).unsqueeze(0).expand(n_items, -1)
+            u = model.user_vector(
+                hist_idx[uid][:-1],
+                profile_weights(hist_idx[uid][:-1], fav_idx.get(uid, set())),
+            ).unsqueeze(0).expand(n_items, -1)
             act = torch.full((n_items,), activity_of(len(hist_idx[uid])))
             idx = torch.arange(n_items)
-            _, w = model(u, act, audio_t, text_t, idx)
+            _, w = model(u, act, audio_t, text_t, idx, genre=genre_t)
             w_mean = w.mean(dim=0)
         snapshots.append({
             "user_id": uid,
@@ -189,8 +231,9 @@ def _bucket_of(hist_len: int) -> str:
 
 
 @torch.no_grad()
-def evaluate(model: MMGate, hist_idx: dict[int, list[int]],
-             audio_t: torch.Tensor, text_t: torch.Tensor, n_items: int) -> dict:
+def evaluate(model: MMGate, hist_idx: dict[int, list[int]], fav_idx: dict[int, set[int]],
+             audio_t: torch.Tensor, text_t: torch.Tensor, genre_t: torch.Tensor,
+             n_items: int) -> dict:
     """HR@10 / NDCG@10：自适应权重 vs 固定等权，总体 + 分桶。"""
     model.eval()
     results = {}
@@ -203,10 +246,12 @@ def evaluate(model: MMGate, hist_idx: dict[int, list[int]],
         for uid, seq in hist_idx.items():
             pos = seq[-1]
             hist = seq[:-1]
-            u = model.user_vector(hist).unsqueeze(0).expand(n_items, -1)
+            u = model.user_vector(
+                hist, profile_weights(hist, fav_idx.get(uid, set()))
+            ).unsqueeze(0).expand(n_items, -1)
             act = torch.full((n_items,), activity_of(len(seq)))
             idx = torch.arange(n_items)
-            scores, w = model(u, act, audio_t, text_t, idx, fixed_weights=fixed)
+            scores, w = model(u, act, audio_t, text_t, idx, genre=genre_t, fixed_weights=fixed)
 
             scores[hist] = -1e9                      # 已听过的过滤掉，模拟线上只推没听过的
             pos_score = scores[pos]
