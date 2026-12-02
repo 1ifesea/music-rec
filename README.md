@@ -5,6 +5,7 @@
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115-009688)](https://fastapi.tiangolo.com/)
 [![PyTorch](https://img.shields.io/badge/PyTorch-2.5.1%20CPU-ee4c2c)](https://pytorch.org/)
 [![MySQL](https://img.shields.io/badge/MySQL-8.0-4479a1)](https://www.mysql.com/)
+[![License](https://img.shields.io/badge/license-MIT-3da639)](LICENSE)
 
 软件工程课程设计项目。在线音乐平台基础业务 + 音频 / 文本 / 用户行为三模态自适应融合推荐。
 
@@ -195,3 +196,10 @@ py -m venv .venv
 - 后台新增/修改歌曲后，需要重跑 `build_features.py` 与 `train.py`，再调用 `/api/admin/reload`。
   这是「离线训练 + 在线服务」的必然边界，不是遗漏。
 - 交互数据是模拟生成的，模型指标仅代表该模拟分布下的效果。
+
+## 许可证
+
+本项目基于 [MIT License](LICENSE) 开源。
+
+可以自由地使用、修改、分发本项目代码，包括用于商业用途，只需保留原始的版权声明与许可声明。
+软件按「现状」提供，不附带任何形式的担保。
