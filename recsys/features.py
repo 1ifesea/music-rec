@@ -131,13 +131,43 @@ def encode_text(corpus: list[str], vectorizer, svd) -> np.ndarray:
 
 
 # ------------------------------------------------------------------ 落盘工具
-def save_features(audio_feats: np.ndarray, text_feats: np.ndarray, music_ids: list[int], path: Path) -> None:
-    np.savez_compressed(path, audio=audio_feats, text=text_feats, music_ids=np.array(music_ids))
+def save_features(audio_feats: np.ndarray, text_feats: np.ndarray, music_ids: list[int],
+                  genres: list[str], path: Path) -> None:
+    """把音频/文本两路向量和风格标签一起落盘。
+
+    风格标签单独存一份（genre_idx + 词表），是为了给门控网络提供显式的类型信号：
+    文本模态里虽然也出现了风格词，但那是被 TF-IDF 揉进 32 维稠密向量里的，
+    模型很难从中学出「这是一首摇滚」这种离散事实。
+    """
+    vocab = sorted({str(g or "未知") for g in genres})
+    g2i = {g: i for i, g in enumerate(vocab)}
+    genre_idx = np.array([g2i[str(g or "未知")] for g in genres], dtype=np.int64)
+    np.savez_compressed(
+        path,
+        audio=audio_feats,
+        text=text_feats,
+        music_ids=np.array(music_ids),
+        genre_idx=genre_idx,
+        # 词表存成 JSON 字符串，避免 object 数组逼得下游必须开 allow_pickle
+        genre_names=np.array(json.dumps(vocab, ensure_ascii=False)),
+    )
 
 
 def load_features(path: Path):
+    """返回 (audio, text, music_ids, genre_idx, genre_names)。
+
+    兼容旧版特征文件：没有风格信息的 npz 会退化成单一「未知」类别，
+    模型照样能跑，只是拿不到风格信号。
+    """
     data = np.load(path)
-    return data["audio"], data["text"], data["music_ids"].tolist()
+    music_ids = data["music_ids"].tolist()
+    if "genre_idx" in data:
+        genre_idx = data["genre_idx"]
+        genre_names = json.loads(str(data["genre_names"]))
+    else:
+        genre_idx = np.zeros(len(music_ids), dtype=np.int64)
+        genre_names = ["未知"]
+    return data["audio"], data["text"], music_ids, genre_idx, genre_names
 
 
 def to_json(vec: np.ndarray) -> str:

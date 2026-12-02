@@ -92,11 +92,12 @@ def build(force: bool = False, workers: int = 4) -> None:
     music_ids = [r["id"] for r in rows]
     audio_matrix = np.array([audio_map[mid] for mid in music_ids], dtype=np.float32)
     assert audio_matrix.shape[1] == AUDIO_DIM, f"音频维度异常：{audio_matrix.shape}"
+    genres = [r["style_tag"] for r in rows]
 
     settings.FEATURE_DIR.mkdir(parents=True, exist_ok=True)
     npz_path = settings.FEATURE_DIR / "features.npz"
-    save_features(audio_matrix, text_feats, music_ids, npz_path)
-    print(f"[feature] 已写出 {npz_path}：{audio_matrix.shape[0]} 首 × ({audio_matrix.shape[1]} 音频 + {text_feats.shape[1]} 文本)")
+    save_features(audio_matrix, text_feats, music_ids, genres, npz_path)
+    print(f"[feature] 已写出 {npz_path}：{audio_matrix.shape[0]} 首 × ({audio_matrix.shape[1]} 音频 + {text_feats.shape[1]} 文本) + 风格 {len(set(genres))} 类")
 
     # ---------- 4) 落库 ----------
     payload = [

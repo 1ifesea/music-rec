@@ -17,7 +17,7 @@ from app.config import settings
 
 from .features import load_features
 from .model import MMGate
-from .train import activity_of
+from .train import FAV_WEIGHT, activity_of, profile_weights  # noqa: F401
 
 
 class Recommender:
@@ -29,6 +29,8 @@ class Recommender:
         self.index: dict[int, int] = {}
         self.audio_t: torch.Tensor | None = None
         self.text_t: torch.Tensor | None = None
+        self.genre_t: torch.Tensor | None = None
+        self.genre_names: list[str] = []
         self.error: str | None = None
         self._load()
 
@@ -42,10 +44,15 @@ class Recommender:
             if not feat_path.exists():
                 self.error = "特征文件缺失，请先运行 scripts/build_features.py"
                 return
-            self.audio, self.text, self.music_ids = load_features(feat_path)
+            self.audio, self.text, self.music_ids, genre_idx, self.genre_names = load_features(feat_path)
             self.index = {mid: i for i, mid in enumerate(self.music_ids)}
             self.audio_t = torch.tensor(self.audio, dtype=torch.float32)
             self.text_t = torch.tensor(self.text, dtype=torch.float32)
+            # 与训练端保持同一套编码：关掉风格输入时统一下标为 0
+            if settings.GENRE_GATE:
+                self.genre_t = torch.tensor(genre_idx, dtype=torch.long)
+            else:
+                self.genre_t = torch.zeros(len(genre_idx), dtype=torch.long)
 
             if not (model_path.exists() and ids_path.exists()):
                 self.error = "模型文件缺失，请先运行 scripts/train.py"
@@ -53,9 +60,14 @@ class Recommender:
 
             self.model = MMGate.load(model_path)
             trained_ids = np.load(ids_path).tolist()
+            expected_genres = len(self.genre_names) if settings.GENRE_GATE else 1
             if [int(x) for x in trained_ids] != self.music_ids:
                 # 歌曲库变动后模型下标会错位，必须重新训练
                 self.error = "歌曲库与模型不一致，请重新运行 scripts/train.py"
+                self.model = None
+            elif self.model.n_genres != expected_genres:
+                # 「风格门控」开关或风格词表与模型不一致，风格嵌入的编号就对不上了
+                self.error = "风格输入与模型不一致，请重新运行 scripts/train.py（或检查 GENRE_GATE）"
                 self.model = None
         except Exception as exc:                                  # pragma: no cover
             self.error = f"模型加载失败：{exc}"
@@ -73,9 +85,16 @@ class Recommender:
         favs = db.query_all(
             "SELECT music_id FROM user_favorite WHERE user_id = %s", (user_id,)
         )
-        seen = [r["music_id"] for r in rows] + [r["music_id"] for r in favs]
-        idx = [self.index[m] for m in seen if m in self.index]
-        vec = self.model.user_vector(idx)
+        played = [r["music_id"] for r in rows]
+        fav_ids = [r["music_id"] for r in favs]
+        fav_set = set(fav_ids)
+
+        # 收藏过的歌只保留一份，且按 FAV_WEIGHT 加权 —— 与训练时 profile_weights 完全一致，
+        # 否则线上画像和训练画像不是同一个东西，模型的效果会打折。
+        merged = played + [m for m in fav_ids if m not in set(played)]
+        seen = [m for m in merged if m in self.index]
+        idx = [self.index[m] for m in seen]
+        vec = self.model.user_vector(idx, profile_weights(seen, fav_set))
         return vec, activity_of(len(idx))
 
     # ------------------------------------------------------------ 推荐
@@ -86,7 +105,8 @@ class Recommender:
         u_vec, activity = self._user_vector(user_id)
         with torch.no_grad():
             scores, weights = self.model.score_all_items(
-                u_vec, activity, self.audio_t, self.text_t, fixed_weights=fixed_weights
+                u_vec, activity, self.audio_t, self.text_t,
+                genre_all=self.genre_t, fixed_weights=fixed_weights
             )
 
         # 过滤已播放、已收藏
