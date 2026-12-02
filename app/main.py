@@ -31,7 +31,7 @@ async def lifespan(app: FastAPI):
 
 
 # 版本号与 Git tag 保持一致：发版时同步修改这里
-app = FastAPI(title="多模态音乐个性化推荐系统", version="0.2.0", lifespan=lifespan)
+app = FastAPI(title="多模态音乐个性化推荐系统", version="0.2.1", lifespan=lifespan)
 
 app.include_router(auth.router)
 app.include_router(music.router)

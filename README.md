@@ -1,6 +1,6 @@
 # 多模态音乐个性化推荐系统
 
-[![Version](https://img.shields.io/badge/version-0.2.0-0f766e)](https://github.com/1ifesea/music-rec/releases)
+[![Version](https://img.shields.io/badge/version-0.2.1-0f766e)](https://github.com/1ifesea/music-rec/releases)
 [![Python](https://img.shields.io/badge/Python-3.11-3776ab)](https://www.python.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115-009688)](https://fastapi.tiangolo.com/)
 [![PyTorch](https://img.shields.io/badge/PyTorch-2.5.1%20CPU-ee4c2c)](https://pytorch.org/)
@@ -64,6 +64,10 @@
 ## 快速开始
 
 前提：装好 Python 3.11 与 MySQL 8.0，并把数据库密码写进 `.env`（参考 `.env.example`）。
+
+> MySQL 8 默认使用 `caching_sha2_password` 认证，依赖中的 `cryptography` 不可缺失，
+> 否则建库第一步就会报 `RuntimeError: 'cryptography' package is required`。
+> 已写入 `requirements.txt`，按下面的命令装依赖即可。
 
 ```powershell
 # 1) 建虚拟环境并装依赖
