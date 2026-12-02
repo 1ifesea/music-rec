@@ -1,5 +1,11 @@
 # 多模态音乐个性化推荐系统
 
+[![Version](https://img.shields.io/badge/version-0.1.0-0f766e)](https://github.com/1ifesea/music-rec/releases)
+[![Python](https://img.shields.io/badge/Python-3.11-3776ab)](https://www.python.org/)
+[![FastAPI](https://img.shields.io/badge/FastAPI-0.115-009688)](https://fastapi.tiangolo.com/)
+[![PyTorch](https://img.shields.io/badge/PyTorch-2.5.1%20CPU-ee4c2c)](https://pytorch.org/)
+[![MySQL](https://img.shields.io/badge/MySQL-8.0-4479a1)](https://www.mysql.com/)
+
 软件工程课程设计项目。在线音乐平台基础业务 + 音频 / 文本 / 用户行为三模态自适应融合推荐。
 
 **核心看点**：多模态权重不是人工设定的，而是由一个门控网络根据用户画像实时算出，
